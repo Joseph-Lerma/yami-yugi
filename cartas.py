@@ -206,7 +206,24 @@ def crear_cartas():
         ("Cazador de Relámpagos", 2000, 1200, "Plutón", "Trueno", 6, "A"),
         ("Señor del Cementerio", 2200, 2100, "Luna", "Zombi", 7, "A+"),
         ("Aurora Dragón", 2700, 2100, "Sol", "Dragón", 8, "S"),
-        ("Sirviente de la Luz", 800, 800, "Venus", "Hechicero", 1, "C")
+        ("hitotsu giant", 1200, 1000, "Marte", "Guerrero-Bestia", 4, "C")
+        ("Baby Dragon", 1200, 700, "Urano", "Dragon", 3, "C")
+        ("Ryu-kishin", 1000, 500, "Saturno", "Demonio", 3, "C")
+        ("Feral Imp", 1300, 1400, "Luna", "Demonio", 4, "C")
+        ("Winged Dragon #1", 1400, 1200, "Saturno", "Dragon", 4, "C")
+        ("Mushroom Man", 800, 600, "Jupiter", "Planta", 2, "C")
+        ("Shadow Specter", 500, 200, "Luna", "Zombi", 1, "C")
+        ("Blackland Fire", 1500, 800, "Mercurio", "Dragon", 4, "B")
+        ("Sword Arm of Dragon", 1750, 2030, "Urano", "Dinosaurio", 6, "B")
+        ("Swamp Battleguard", 1800, 1500, "Mercurio", "Guerrero", 5, "A")
+        ("Tyhone", 1200, 1400, "Saturno", "Ave", 4, "C")
+        ("Battle Steer", 1800, 1300, "Luna", "Guerrero-Bestia", 5, "A")
+        ("Flame Swordsman", 1800, 1600, "Marte", "Guerrero", 5, "A")
+        ("Time Wizard", 500, 400, "Venus", "Hechicero", 2, "C")
+        ("Right Leg of the Forbidden One", 200, 300, "Mercurio", "Hechicero", 1, "C")
+        ("Left Leg of the Forbidden One", 200, 300, "Mercurio", "Hechicero", 1, "C")
+        ("Right Arm of the Forbidden One", 200, 300, "Mercurio", "Hechicero", 1, "C")
+        ("Left Arm of the Forbidden One", 200, 300, "Mercurio", "Hechicero", 1, "C")
     ]
 
     return [CartaBase(*c) for c in data]
