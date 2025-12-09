@@ -10,7 +10,7 @@ MANO_INICIAL = 5
 MAZO_TOTAL = 15  # Cambiar este valor para probar diferentes tamaños
 
 # Cantidad máxima de cartas en campo
-MAX_CARTAS_CAMPO = 1
+MAX_CARTAS_CAMPO = 5
 
 # Activar sistema de Guardian Star
 USAR_GUARDIAN_STAR = True

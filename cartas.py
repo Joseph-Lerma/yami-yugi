@@ -1,34 +1,30 @@
-# cartas.py - VERSIÓN COMPLETA FM
-
-try:
-    from PIL import Image, ImageTk
-except:
-    Image = None
-    ImageTk = None
+# cartas.py — versión corregida 2025 compatible con estado/acciones/minimax/gui
 
 # ============================================================
-#                NORMALIZACIÓN DE TIPOS DE CARTA
+#                    NORMALIZACIÓN DE TIPOS
 # ============================================================
 
 TIPOS_NORMALIZADOS = {
     "Acuático": "Aqua",
-    "Acua": "Aqua", 
+    "Acua": "Aqua",
     "Bestia-Guerrero": "Guerrero-Bestia",
     "Bestia Alada": "Ave",
     "Lanzador": "Hechicero",
 }
 
-def normalizar_tipo(tipo):
+def normalizar_tipo(tipo: str) -> str:
+    tipo = tipo.strip()
     return TIPOS_NORMALIZADOS.get(tipo, tipo)
 
+
 # ============================================================
-#                     GUARDIAN STAR (FM)
+#                    GUARDIAN STARS (FM)
 # ============================================================
 
 GUARDIAN_STARS = {
     "Sol": "Luna",
     "Luna": "Marte",
-    "Marte": "Mercurio", 
+    "Marte": "Mercurio",
     "Mercurio": "Júpiter",
     "Júpiter": "Saturno",
     "Saturno": "Urano",
@@ -38,179 +34,215 @@ GUARDIAN_STARS = {
 }
 
 # ============================================================
-#                    MODELO DE CARTA BASE
+#                        CARTA BASE
 # ============================================================
 
-class Carta:
-    """
-    Carta base para el catálogo - datos estáticos
-    """
-    def __init__(self, nombre, ataque, defensa, guardian_star, tipo, nivel, rango, imagen_path):
-        self.nombre = nombre
-        self.ataque = ataque
-        self.defensa = defensa
-        self.guardian_star = guardian_star  # 1 Guardian Star como en tu código original
-        self.tipo = normalizar_tipo(tipo)
-        self.nivel = nivel
-        self.rango = rango
-        self.imagen_path = imagen_path
-        self.imagen = None
+class CartaBase:
+    next_id = 1
 
-    def cargar_imagen(self, ancho=120, alto=180):
-        if Image is None:
-            return
-        try:
-            img = Image.open(self.imagen_path)
-            img = img.resize((ancho, alto))
-            self.imagen = ImageTk.PhotoImage(img)
-        except Exception as e:
-            print(f"[ERROR] Cargando imagen de {self.nombre}: {e}")
+    def __init__(self, nombre, ataque, defensa, guardian_star, tipo, nivel, rango):
+        self.id = CartaBase.next_id
+        CartaBase.next_id += 1
+
+        self.nombre = nombre
+        self.ataque = int(ataque)
+        self.defensa = int(defensa)
+        self.guardian_star = guardian_star
+        self.tipo = normalizar_tipo(tipo)
+        self.nivel = int(nivel)
+        self.rango = rango  # opcional (S+, A, etc.)
+
+        # Cada carta base sabrá con qué otras cartas se fusiona:
+        # mapa: id_otro -> id_resultado
+        self.fusiona_con = {}
 
     def __repr__(self):
-        return f"<Carta {self.nombre} ATK:{self.ataque}>"
+        return f"<CartaBase {self.nombre} ATK:{self.ataque}>"
+
 
 # ============================================================
-#                   CARTA EN PARTIDA (INSTANCIA)
+#                     CARTA EN JUEGO (INSTANCIA)
 # ============================================================
 
 class CartaEnJuego:
     """
-    Representa una carta REAL en partida con estado dinámico
+    Instancia dinámica en campo/mano que apunta a una CartaBase.
     """
-    contador_ids = 0
+    contador_ids_unicos = 1
 
-    def __init__(self, carta_base):
-        self.base = carta_base
-        CartaEnJuego.contador_ids += 1
-        self.id = CartaEnJuego.contador_ids
-        
-        # Estado dinámico
-        self.modo = "ataque"  # "ataque" o "defensa"
-        self.ya_ataco = False
+    def __init__(self, base: CartaBase):
+        self.base = base
+        # ID de instancia única
+        self.id = CartaEnJuego.contador_ids_unicos
+        CartaEnJuego.contador_ids_unicos += 1
 
-    def ataque_modificado(self, atributo_rival):
-        """
-        Aplica bonus/penalización por Guardian Star
-        """
-        mi_attr = self.base.guardian_star
-        if GUARDIAN_STARS.get(mi_attr) == atributo_rival:
-            return self.base.ataque + 500
-        elif GUARDIAN_STARS.get(atributo_rival) == mi_attr:
-            return self.base.ataque - 500
-        return self.base.ataque
+        self.modo = "ataque"
 
     def clonar(self):
-        """Clonación para simulación en minimax"""
         copia = CartaEnJuego(self.base)
         copia.id = self.id
         copia.modo = self.modo
-        copia.ya_ataco = self.ya_ataco
         return copia
 
     def __repr__(self):
         return f"<{self.base.nombre}#{self.id} modo:{self.modo}>"
 
+
 # ============================================================
-#                        FUSIONES
+#                     FUSIONES (FM REAL)
 # ============================================================
 
-FUSIONES = {}  # clave = (tipo1, tipo2), valor = nombre del resultado
+# diccionario global: (tipo1, tipo2) -> nombre_resultado
+FUSIONES_TIPOS = {}
 
-def registrar_fusion(tipo1, tipo2, resultado):
+def registrar_fusion(tipo1, tipo2, nombre_resultado):
     t1 = normalizar_tipo(tipo1)
     t2 = normalizar_tipo(tipo2)
     clave = tuple(sorted([t1, t2]))
-    FUSIONES[clave] = resultado
+    FUSIONES_TIPOS[clave] = nombre_resultado
 
-def fusionar(c1, c2, catalogo_por_nombre):
+
+def vincular_fusiones(catalogo):
     """
-    Fusiona dos cartas - devuelve CartaEnJuego fusionada o None
+    Conecta FUSIONES_TIPOS con la estructura interna:
+      cartaA.base.fusiona_con[cartaB.id] = id_resultado
     """
-    tipo_a = c1.base.tipo if isinstance(c1, CartaEnJuego) else normalizar_tipo(c1.tipo)
-    tipo_b = c2.base.tipo if isinstance(c2, CartaEnJuego) else normalizar_tipo(c2.tipo)
+    por_nombre = {c.nombre: c for c in catalogo}
 
-    clave = tuple(sorted([tipo_a, tipo_b]))
+    for c1 in catalogo:
+        for c2 in catalogo:
+            clave = tuple(sorted([c1.tipo, c2.tipo]))
+            if clave in FUSIONES_TIPOS:
+                nombre_res = FUSIONES_TIPOS[clave]
+                if nombre_res in por_nombre:
+                    resultado = por_nombre[nombre_res]
+                    c1.fusiona_con[c2.id] = resultado.id
+                    c2.fusiona_con[c1.id] = resultado.id
 
-    if clave in FUSIONES:
-        nombre_result = FUSIONES[clave]
-        if nombre_result in catalogo_por_nombre:
-            return CartaEnJuego(catalogo_por_nombre[nombre_result])
-
-    return None
 
 # ============================================================
-#                       CATÁLOGO DE CARTAS
+#                CATÁLOGO COMPLETO (TU LISTA FM)
 # ============================================================
 
 def crear_cartas():
-    return [
-        # ---- S+ ----
-        Carta("Dragón Trueno de Dos Cabezas", 2800, 2100, "Plutón", "Trueno", 8, "S+", "imagenes_cartas/dos_cabezas.png"),
-        Carta("Dragón Cráneo Negro", 3200, 2500, "Luna", "Dragón", 9, "S+", "imagenes_cartas/dragon_craneo.png"),
-        Carta("Dragón Definitivo de Ojos Azules", 4500, 3800, "Sol", "Dragón", 10, "S+", "imagenes_cartas/ojos_azules_definitivo.png"),
-        Carta("Dragón Meteoro Negro", 3500, 2000, "Marte", "Dragón", 8, "S+", "imagenes_cartas/dragon_meteoro.png"),
-        Carta("Guardián de la Puerta", 3750, 3400, "Luna", "Guerrero", 11, "S+", "imagenes_cartas/guardian_puerta.png"),
-        Carta("Sengenjin", 2750, 2500, "Urano", "Guerrero-Bestia", 8, "S+", "imagenes_cartas/sengenjin.png"),
-        Carta("Suijin", 2500, 2400, "Neptuno", "Aqua", 7, "S+", "imagenes_cartas/suijin.png"),
-        Carta("Kazejin", 2400, 2200, "Saturno", "Hechicero", 7, "S+", "imagenes_cartas/kazejin.png"),
-        Carta("Sanga del Trueno", 2600, 2200, "Plutón", "Trueno", 7, "S+", "imagenes_cartas/sanga_trueno.png"),
-        Carta("Juez Supremo", 2200, 1500, "Urano", "Guerrero", 6, "S+", "imagenes_cartas/juez_supremo.png"),
-
-        # ---- S ----
-        Carta("Summoned Skull", 2500, 1200, "Luna", "Demonio", 6, "S", "imagenes_cartas/summoned_skull.png"),
-        Carta("Blue-Eyes White Dragon", 3000, 2500, "Sol", "Dragón", 8, "S", "imagenes_cartas/blue_eyes.png"),
-        Carta("Red-Eyes B. Dragon", 2400, 2000, "Luna", "Dragón", 7, "S", "imagenes_cartas/red_eyes.png"),
-        Carta("Dark Magician", 2500, 2100, "Mercurio", "Hechicero", 7, "S", "imagenes_cartas/dark_magician.png"),
-        Carta("Meteor Dragon", 1800, 2000, "Urano", "Dragón", 6, "S", "imagenes_cartas/meteor_dragon.png"),
-        Carta("Curse of Dragon", 2000, 1500, "Luna", "Dragón", 5, "S", "imagenes_cartas/curse_dragon.png"),
-        Carta("Thunder Dragon", 1600, 1500, "Plutón", "Trueno", 5, "S", "imagenes_cartas/thunder_dragon.png"),
-        Carta("Magical Ghost", 1300, 1400, "Luna", "Zombi", 4, "S", "imagenes_cartas/magical_ghost.png"),
-        Carta("King of Yamimakai", 2000, 1530, "Luna", "Hechicero", 5, "S", "imagenes_cartas/king_yamimakai.png"),
-        Carta("La Jinn the Mystical Genie", 1800, 1000, "Luna", "Demonio", 4, "S", "imagenes_cartas/la_jinn.png"),
-        Carta("Crab Turtle", 2550, 2500, "Neptuno", "Aqua", 8, "S", "imagenes_cartas/crab_turtle.png"),
-
-        # ---- A ----
-        Carta("Skull Knight", 2650, 2250, "Luna", "Demonio", 7, "A", "imagenes_cartas/skull_knight.png"),
-        Carta("Punished Eagle", 2100, 1800, "Saturno", "Ave", 6, "A", "imagenes_cartas/punished_eagle.png"),
-        Carta("Monster Tamer", 1800, 1600, "Venus", "Hechicero", 5, "A", "imagenes_cartas/monster_tamer.png"),
-        Carta("Ushi Oni", 2150, 1950, "Luna", "Demonio", 5, "A", "imagenes_cartas/ushi_oni.png"),
-        Carta("The Wicked Worm Beast", 1400, 700, "Júpiter", "Bestia", 3, "A", "imagenes_cartas/worm_beast.png"),
-        Carta("Temple of Skulls", 900, 1300, "Luna", "Zombi", 3, "A", "imagenes_cartas/temple_skulls.png"),
-        Carta("Mystic Horseman", 1300, 1550, "Júpiter", "Bestia", 4, "A", "imagenes_cartas/mystic_horseman.png"),
-        Carta("Mystical Sheep #2", 1200, 1400, "Júpiter", "Bestia", 4, "A", "imagenes_cartas/mystical_sheep2.png"),
-        Carta("Fusionist", 900, 700, "Júpiter", "Bestia", 3, "A", "imagenes_cartas/fusionist.png"),
+    data = [
+        ("Dragon Trueno de Dos Cabezas", 2800, 2100, "Plutón", "Trueno", 8, "S+"),
+        ("Dragon Craneo Negro", 3200, 2500, "Luna", "Dragón", 9, "S+"),
+        ("Dragón Definitivo de Ojos Azules", 4500, 3800, "Sol", "Dragón", 10, "S+"),
+        ("Dragón Meteoro Negro", 3500, 2000, "Marte", "Dragón", 8, "S+"),
+        ("Guardian de la Puerta", 3750, 3400, "Luna", "Guerrero", 11, "S+"),
+        ("Sengenjin", 2750, 2500, "Urano", "Guerrero-Bestia", 8, "S+"),
+        ("Suijin", 2500, 2400, "Neptuno", "Aqua", 7, "S+"),
+        ("Kazejin", 2400, 2200, "Saturno", "Hechicero", 7, "S+"),
+        ("Sanga del Trueno", 2600, 2200, "Plutón", "Trueno", 7, "S+"),
+        ("Juez Supremo", 2200, 1500, "Urano", "Guerrero", 6, "S+"),
+        ("Summoned Skull", 2500, 1200, "Luna", "Demonio", 6, "S"),
+        ("Blue-Eyes White Dragon", 3000, 2500, "Sol", "Dragón", 8, "S"),
+        ("Red-Eyes B. Dragon", 2400, 2000, "Luna", "Dragón", 7, "S"),
+        ("Dark Magician", 2500, 2100, "Mercurio", "Hechicero", 7, "S"),
+        ("Meteor Dragon", 1800, 2000, "Urano", "Dragón", 6, "S"),
+        ("Curse of Dragon", 2000, 1500, "Luna", "Dragón", 5, "S"),
+        ("Thunder Dragon", 1600, 1500, "Plutón", "Trueno", 5, "S"),
+        ("Magical Ghost", 1300, 1400, "Luna", "Zombi", 4, "S"),
+        ("King of Yamimakai", 2000, 1530, "Luna", "Hechicero", 5, "S"),
+        ("La Jinn the Mystical Genie", 1800, 1000, "Luna", "Demonio", 4, "S"),
+        ("Crab Turtle", 2550, 2500, "Neptuno", "Aqua", 8, "S"),
+        ("Skull Knight", 2650, 2250, "Luna", "Demonio", 7, "A"),
+        ("Punished Eagle", 2100, 1800, "Saturno", "Ave", 6, "A"),
+        ("Monster Tamer", 1800, 1600, "Venus", "Hechicero", 5, "A"),
+        ("Ushi Oni", 2150, 1950, "Luna", "Demonio", 5, "A"),
+        ("The Wicked Worm Beast", 1400, 700, "Júpiter", "Bestia", 3, "A"),
+        ("Temple of Skulls", 900, 1300, "Luna", "Zombi", 3, "A"),
+        ("Mystic Horseman", 1300, 1550, "Júpiter", "Bestia", 4, "A"),
+        ("Mystical Sheep #2", 1200, 1400, "Júpiter", "Bestia", 4, "A"),
+        ("Fusionist", 900, 700, "Júpiter", "Bestia", 3, "A"),
+        ("Rabid Horseman", 2000, 1700, "Júpiter", "Guerrero-Bestia", 6, "A"),
+        # --- 50 cartas nuevas añadidas ---
+        ("Serpiente Aqua", 1050, 900, "Neptuno", "Aqua", 4, "B"),
+        ("Soldado gigante de piedra", 1300, 2000, "Mercurio", "Bestia", 7, "A"),
+        ("Gaia_el_caballero_feroz", 2300, 2100, "Saturno", "Ave", 4, "B"),
+        ("Hechicero Errante", 1500, 1600, "Mercurio", "Hechicero", 5, "B"),
+        ("Demonio Susurrante", 1900, 1300, "Luna", "Demonio", 5, "B"),
+        ("Zombi Callejero", 800, 900, "Luna", "Zombi", 2, "C"),
+        ("Guardia Elemental de Fuego", 1200, 1000, "Sol", "Trueno", 3, "B"),
+        ("Dragón Esmeralda", 2600, 2100, "Júpiter", "Dragón", 8, "A+"),
+        ("Centinela Lunar", 1600, 2000, "Luna", "Guerrero", 6, "A"),
+        ("Sirena de la Bahía", 1400, 1700, "Neptuno", "Aqua", 4, "B"),
+        ("Alma Errante", 1000, 1500, "Marte", "Zombi", 3, "B"),
+        ("Lobo Feroz", 1900, 1200, "Plutón", "Bestia", 4, "B"),
+        ("Arquero Nocturno", 1300, 1100, "Urano", "Guerrero", 3, "C"),
+        ("Gárgola de Piedra", 1700, 2100, "Saturno", "Bestia", 5, "B"),
+        ("Magus del Eclipse", 2400, 2000, "Mercurio", "Hechicero", 7, "A"),
+        ("Caballo de Guerra", 1600, 1400, "Venus", "Guerrero-Bestia", 5, "B"),
+        ("Hada Purificadora", 900, 1200, "Sol", "Hechicero", 3, "C"),
+        ("Forzudo de Hierro", 2100, 1800, "Júpiter", "Guerrero", 6, "A"),
+        ("Vigilante de la Cripta", 800, 2200, "Luna", "Zombi", 4, "A"),
+        ("Águila Real", 2000, 1500, "Saturno", "Ave", 5, "A"),
+        ("Mago del Rayo", 2300, 1000, "Plutón", "Hechicero", 6, "A"),
+        ("Guardián de Lava", 2500, 1900, "Marte", "Bestia", 7, "A+"),
+        ("Dragón de Bruma", 2100, 2200, "Neptuno", "Dragón", 7, "A"),
+        ("Bestia del Pantano", 1600, 1400, "Júpiter", "Bestia", 4, "B"),
+        ("Heraldo de la Tormenta", 1800, 1500, "Plutón", "Trueno", 5, "B"),
+        ("Espectro Silencioso", 1200, 1200, "Luna", "Zombi", 3, "C"),
+        ("Templario Carmesí", 2600, 2400, "Sol", "Guerrero", 8, "S"),
+        ("Mística de las Nieblas", 1500, 2300, "Urano", "Hechicero", 6, "A"),
+        ("Cazador Sombrío", 1700, 1000, "Mercurio", "Guerrero", 4, "B"),
+        ("Rocinante Salvaje", 1900, 1700, "Venus", "Guerrero-Bestia", 5, "B"),
+        ("Colmillo de Hielo", 2000, 1600, "Neptuno", "Bestia", 6, "A"),
+        ("Dragón Carmesí", 3000, 2500, "Sol", "Dragón", 9, "S+"),
+        ("Banshee Antigua", 1100, 900, "Luna", "Zombi", 3, "C"),
+        ("Forjador de Runas", 1000, 2100, "Marte", "Hechicero", 5, "B"),
+        ("Raptor Plateado", 1600, 1400, "Saturno", "Ave", 4, "B"),
+        ("Coloso del Abismo", 2800, 2600, "Plutón", "Bestia", 9, "S"),
+        ("Custodio de la Biblioteca", 900, 2000, "Mercurio", "Hechicero", 4, "B"),
+        ("Sombra Errante", 1400, 1300, "Luna", "Demonio", 4, "B"),
+        ("Jinete Espectral", 1700, 1900, "Júpiter", "Guerrero", 6, "A"),
+        ("Alma del Bosque", 1200, 2200, "Venus", "Bestia", 5, "A"),
+        ("Fénix Renacido", 2400, 2000, "Sol", "Ave", 7, "A+"),
+        ("Lanza del Vacío", 2100, 1000, "Urano", "Guerrero", 6, "A"),
+        ("Señor de las Mareas", 2600, 2300, "Neptuno", "Aqua", 8, "S+"),
+        ("Nexus Arcano", 1500, 1500, "Mercurio", "Hechicero", 5, "B"),
+        ("Oso de Hierro", 1800, 2000, "Júpiter", "Bestia", 6, "A"),
+        ("Cazador de Relámpagos", 2000, 1200, "Plutón", "Trueno", 6, "A"),
+        ("Señor del Cementerio", 2200, 2100, "Luna", "Zombi", 7, "A+"),
+        ("Aurora Dragón", 2700, 2100, "Sol", "Dragón", 8, "S"),
+        ("Sirviente de la Luz", 800, 800, "Venus", "Hechicero", 1, "C")
     ]
 
-# ============================================================
-#                     INICIALIZACIÓN
-# ============================================================
+    return [CartaBase(*c) for c in data]
 
-# Catálogo global
+
+# Inicialización
 TODAS_LAS_CARTAS = crear_cartas()
 CARTAS_POR_NOMBRE = {c.nombre: c for c in TODAS_LAS_CARTAS}
 
+
 # ============================================================
-#                     REGISTRO DE FUSIONES
+#                 REGISTRO REAL DE FUSIONES
 # ============================================================
 
-def registrar_fusiones_basicas():
-    # Fusiones reales y distintas del TCG/OCG
+def registrar_fusiones_fm():
+    # Thunder Dragon + Thunder Dragon
+    registrar_fusion("Trueno", "Trueno", "Dragón Trueno de Dos Cabezas")
 
-    registrar_fusion("Trueno", "Trueno", "Dragón Trueno de Dos Cabezas")  # Thunder Dragon + Thunder Dragon
-    registrar_fusion("Dragón", "Dragón", "Dragón Definitivo de Ojos Azules")  # Blue-Eyes x3
-    registrar_fusion("Dragón", "Demonio", "Dragón Cráneo Negro")  # Summoned Skull + Red-Eyes
-    registrar_fusion("Dragón", "Dragón", "Dragón Meteoro Negro")  # Red-Eyes + Meteor Dragon
-    registrar_fusion("Demonio", "Bestia", "Ushi Oni")  # Monster Tamer + Giant Flea
-    registrar_fusion("Ave", "Bestia", "Punished Eagle")  # Nekogal #2 + Blue-Winged Crown
-    registrar_fusion("Demonio", "Zombi", "Skull Knight")  # Ancient Brain + Tainted Wisdom
-    registrar_fusion("Guerrero", "Piro", "Flame Swordsman")  # Masaki + Flame Manipulator
-    registrar_fusion("Máquina", "Demonio", "Bickuribox")  # Pendulum Machine + Queen's Double
-    registrar_fusion("Guerrero", "Guerrero", "Twin Swords of Flashing Light – Tryce")
-    registrar_fusion("Aqua", "Aqua", "Water Dragon Cluster")
-    registrar_fusion("Dragón", "Guerrero", "Gaia the Dragon Champion")  # Gaia + Curse of Dragon
-    registrar_fusion("Bestia", "Zombi", "Mavelus")  # Flame Manipulator + Wings of Wicked Flame
-    registrar_fusion("Guerrero", "Bestia", "Rabid Horseman")  # Battle Ox + Mystic Horseman
-    registrar_fusion("Hechicero", "Dragón", "Dark Paladin")  # Buster Blader + Dark Magician
+    # Blue-Eyes x Dragón → Dragón Definitivo
+    registrar_fusion("Dragón", "Dragón", "Dragón Definitivo de Ojos Azules")
 
-# Registrar fusiones al importar
-registrar_fusiones_basicas()
+    # Summoned Skull + Red-Eyes
+    registrar_fusion("Demonio", "Dragón", "Dragón Cráneo Negro")
+
+    # Red Eyes + Meteor
+    registrar_fusion("Dragón", "Dragón", "Dragón Meteoro Negro")
+
+    # Ave + Bestia
+    registrar_fusion("Ave", "Bestia", "Punished Eagle")
+
+    # Demonio + Zombi
+    registrar_fusion("Demonio", "Zombi", "Skull Knight")
+
+    # Guerrero + Bestia
+    registrar_fusion("Guerrero", "Bestia", "Rabid Horseman")
+
+
+registrar_fusiones_fm()
+vincular_fusiones(TODAS_LAS_CARTAS)

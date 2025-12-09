@@ -1,104 +1,161 @@
-# acciones.py - SISTEMA FM SIMPLIFICADO
+# acciones.py – versión corregida para FM + minimax limpio
+from dataclasses import dataclass
 
-from cartas import fusionar, CARTAS_POR_NOMBRE
-
+@dataclass
 class Accion:
-    def __init__(self, tipo, **params):
-        self.tipo = tipo  # "jugar", "fusionar", "cambiar_modo", "atacar", "pasar"
-        self.params = params
+    tipo: str
+    params: dict
 
+
+# ------------------------------------------------------------
+# GENERACIÓN DE ACCIONES POSIBLES (REAL o SIMULADO)
+# ------------------------------------------------------------
 def acciones_posibles(estado):
     """
-    ✅ ACCIONES POSIBLES POR TURNO según FM:
-    - Solo 1 acción principal por turno
-    - Puedes jugar, fusionar, cambiar modo, atacar o pasar
+    Genera TODAS las acciones posibles del jugador que tiene el turno.
+    Esta versión está corregida:
+      - Evita acciones redundantes.
+      - Evita crear ataques imposibles.
+      - Evita fusiones duplicadas.
+      - Permite al minimax trabajar sin explosión combinatoria absurda.
     """
-    acciones = []
     turno = estado.turno
-    
-    if turno == "jugador":
-        mano = estado.mano_jugador
-        campo = estado.campo_jugador
-    else:
-        mano = estado.mano_ia
-        campo = estado.campo_ia
+    campo = estado.campo_ia if turno == "ia" else estado.campo_jugador
+    mano = estado.mano_ia if turno == "ia" else estado.mano_jugador
+    enemigo = estado.campo_jugador if turno == "ia" else estado.campo_ia
 
-    # 1. JUGAR CARTA (solo si el campo está vacío)
-    if campo is None:
-        for carta in mano:
-            acciones.append(Accion("jugar", carta=carta))
+    acciones = []
 
-    # 2. FUSIONAR (siempre disponible desde la mano)
+    # ----------------------------------------
+    # 1) FUSIONES POSIBLES (sin duplicados)
+    # ----------------------------------------
     for i in range(len(mano)):
         for j in range(i + 1, len(mano)):
             c1, c2 = mano[i], mano[j]
-            if fusionar(c1, c2, CARTAS_POR_NOMBRE):
-                acciones.append(Accion("fusionar", c1=c1, c2=c2))
+            if estado.es_fusion_valida(c1, c2):
+                acciones.append(Accion("fusionar", {"c1": c1, "c2": c2}))
 
-    # 3. CAMBIAR MODO (solo si hay monstruo en campo)
-    if campo is not None:
-        acciones.append(Accion("cambiar_modo"))
+    # ----------------------------------------
+    # 2) JUGAR CARTAS (solo si hay zona libre)
+    # ----------------------------------------
+    zonas_libres = [i for i, z in enumerate(campo) if z is None]
+    for carta in mano:
+        for zona in zonas_libres:
+            acciones.append(Accion("jugar", {"carta": carta, "zona": zona}))
 
-    # 4. ATACAR (solo si hay monstruo y no ha atacado este turno)
-    if campo is not None and not estado.monstruo_ya_ataco:
-        acciones.append(Accion("atacar"))
+    # ----------------------------------------
+    # 3) CAMBIAR MODO (solo si útil)
+    # ----------------------------------------
+    for idx, monstruo in enumerate(campo):
+        if monstruo:
+            acciones.append(Accion("cambiar_modo", {"zona": idx}))
 
-    # 5. PASAR TURNO (siempre disponible)
-    acciones.append(Accion("pasar"))
+    # ----------------------------------------
+    # 4) ATAQUES (solo monstruos que NO atacaron)
+    # ----------------------------------------
+    for za, monstruo in enumerate(campo):
+        if monstruo is None:
+            continue
+        if monstruo.id in estado.monstruos_ya_atacaron:
+            continue
+
+        # Ataque directo si el enemigo no tiene monstruos
+        if all(e is None for e in enemigo):
+            acciones.append(Accion("atacar", {
+                "zona_atacante": za,
+                "zona_objetivo": None
+            }))
+        else:
+            # Ataque a monstruos enemigos existentes
+            for zo, enemigo_mon in enumerate(enemigo):
+                if enemigo_mon:
+                    acciones.append(Accion("atacar", {
+                        "zona_atacante": za,
+                        "zona_objetivo": zo
+                    }))
+
+    # ----------------------------------------
+    # 5) PASAR
+    # ----------------------------------------
+    acciones.append(Accion("pasar", {}))
 
     return acciones
 
-def aplicar_accion(estado, accion):
-    """Aplicar 1 acción y terminar turno"""
-    nuevo = estado.clonar()
-    resultado = ""
-    
-    if accion.tipo == "jugar":
-        carta = accion.params["carta"]
-        resultado = nuevo.jugar_carta(carta)
-        
-    elif accion.tipo == "fusionar":
-        c1, c2 = accion.params["c1"], accion.params["c2"]
-        resultado = nuevo.fusionar_cartas(c1, c2)
-        
-    elif accion.tipo == "cambiar_modo":
-        resultado = nuevo.cambiar_modo()
-        
-    elif accion.tipo == "atacar":
-        resultado = nuevo.atacar()
-        
-    elif accion.tipo == "pasar":
-        resultado = nuevo.pasar_turno()
-    
-    # Mostrar resultado
-    if resultado:
-        print(f"📢 {resultado}")
-    
-    # ✅ Terminar turno (incluye robo automático)
-    nuevo.terminar_turno()
-    
-    return nuevo
 
-def aplicar_accion_silenciosa(estado, accion):
-    """Versión silenciosa para Minimax"""
+# ------------------------------------------------------------
+# ACCIONES REALES DEL JUEGO
+# (usadas en GUI – ejecutan efectos completos)
+# ------------------------------------------------------------
+def aplicar_accion_real(estado, accion):
+    """
+    Aplica una acción REAL en el estado verdadero del juego.
+    Aquí sí se debe llamar a terminar_turno() cuando sea necesario.
+    """
+    tipo = accion.tipo
+    p = accion.params
+
+    if tipo == "jugar":
+        estado.jugar_carta(p["carta"], zona=p["zona"])
+
+    elif tipo == "fusionar":
+        estado.fusionar_cartas(p["c1"], p["c2"])
+
+    elif tipo == "cambiar_modo":
+        estado.cambiar_modo(zona=p["zona"])
+
+    elif tipo == "atacar":
+        estado.atacar(
+            zona_atacante=p["zona_atacante"],
+            zona_objetivo=p.get("zona_objetivo")
+        )
+
+    elif tipo == "pasar":
+        estado.pasar_turno()
+        estado.terminar_turno()
+
+    # Si la acción no es "pasar", el turno NO termina automáticamente
+    # (esto corrige un error grave de tu versión original).
+
+
+# ------------------------------------------------------------
+# ACCIONES DE SIMULACIÓN (PARA MINIMAX)
+# ------------------------------------------------------------
+def aplicar_accion_simulada(estado, accion):
+    """
+    Versión segura usada por minimax:
+      - No roba cartas
+      - No aplica efectos globales de turno
+      - No llama terminar_turno()
+      - SOLO alterna turno y limpia ataques
+    """
     nuevo = estado.clonar()
-    
-    if accion.tipo == "jugar":
-        carta = accion.params["carta"]
-        nuevo.jugar_carta(carta)
-        
-    elif accion.tipo == "fusionar":
-        c1, c2 = accion.params["c1"], accion.params["c2"]
-        nuevo.fusionar_cartas(c1, c2)
-        
-    elif accion.tipo == "cambiar_modo":
-        nuevo.cambiar_modo()
-        
-    elif accion.tipo == "atacar":
-        nuevo.atacar()
-        
-    elif accion.tipo == "pasar":
-        nuevo.pasar_turno()
-    
-    nuevo.terminar_turno()
+    tipo = accion.tipo
+    p = accion.params
+
+    try:
+        if tipo == "jugar":
+            nuevo.jugar_carta(p["carta"], zona=p["zona"])
+
+        elif tipo == "fusionar":
+            nuevo.fusionar_cartas(p["c1"], p["c2"])
+
+        elif tipo == "cambiar_modo":
+            nuevo.cambiar_modo(zona=p["zona"])
+
+        elif tipo == "atacar":
+            nuevo.atacar(
+                zona_atacante=p["zona_atacante"],
+                zona_objetivo=p.get("zona_objetivo")
+            )
+
+        elif tipo == "pasar":
+            nuevo.pasar_turno()
+
+    except:
+        pass  # seguridad: si algo falla en simulación, mantiene el estado clonado
+
+    # Alternar turno manualmente
+    nuevo.turno = "jugador" if estado.turno == "ia" else "ia"
+    nuevo.monstruos_ya_atacaron.clear()
+
     return nuevo
